@@ -1,0 +1,62 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The infra workspace's store: prometheus-infra, written only by infra's
+# exporter (infra-prom), with infra's writer certificate. Infra's pipeline
+# exports everything the fleet reports, every team's data points included,
+# before the workspace connector splits them; so it's the biggest store:
+# 2GB, against 1GB for each team's.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../base
+
+nameSuffix: -infra
+
+labels:
+- pairs:
+    store: infra
+  includeSelectors: true
+
+configMapGenerator:
+- name: prometheus-sidecar
+  files:
+  - envoy.yaml=sidecar.yaml
+
+patches:
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: prometheus
+    spec:
+      template:
+        spec:
+          containers:
+          - name: prometheus
+            resources:
+              requests:
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+          volumes:
+          - name: tls
+            secret:
+              secretName: prometheus-infra-tls
+- target:
+    kind: Deployment
+    name: prometheus
+  patch: |-
+    - op: replace
+      path: /spec/template/spec/containers/0/args/3
+      value: --storage.tsdb.retention.size=2GB
+- patch: |-
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: prometheus-data
+    spec:
+      resources:
+        requests:
+          storage: 2Gi

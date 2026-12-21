@@ -1,0 +1,104 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# k6, sending traffic/shapes.js's traffic to the Envoy fleet in a loop: one
+# scenario per team's route, each with its own shape and rate. Each replica
+# sends every route's full shape, so total load is replicas × rate; 0
+# replicas is silence. make demo/traffic changes the settings below (a change
+# restarts the pod and starts the shapes again) and the replica count.
+#
+# Every request is HTTPS, to www-edge's port 443, by name: hostAliases point
+# www.example.com and sales.example.com at the fleet (the Service envoy-edge,
+# on a pinned ClusterIP), so each request carries the right server name and
+# gets that name's certificate, which k6 checks against the demo CA
+# (SSL_CERT_FILE: k6 is a Go program, and Go reads it on Linux).
+#
+# It writes no metrics: the demo shows only what the enterprise's own
+# infrastructure reports, the proxies' stats through Evtura.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic-gen
+  labels:
+    app: traffic-gen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: traffic-gen
+  template:
+    metadata:
+      labels:
+        app: traffic-gen
+    spec:
+      terminationGracePeriodSeconds: 10
+      hostAliases:
+      - ip: 10.96.0.242
+        hostnames:
+        - www.example.com
+        - sales.example.com
+      containers:
+      - name: k6
+        image: grafana/k6:1.8.3
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          while true; do
+            k6 run --quiet --summary-mode=disabled --no-usage-report \
+              /scripts/shapes.js || sleep 5
+          done
+        env:
+        - name: TARGET
+          value: https://{host}
+        - name: SSL_CERT_FILE
+          value: /etc/demo-ca/ca.crt
+        # One set of settings per route: WEB_ (IT Web, www.example.com),
+        # SALES_ (/sales), SALES_SITE_ (sales.example.com), SUPPORT_
+        # (/support). make demo/reset-scenarios puts these values back.
+        - name: WEB_SHAPE
+          value: steady
+        - name: WEB_RATE
+          value: "20"
+        - name: SALES_SHAPE
+          value: sine
+        - name: SALES_RATE
+          value: "8"
+        - name: SALES_PEAK
+          value: "3"
+        - name: SALES_SITE_SHAPE
+          value: spike
+        - name: SALES_SITE_RATE
+          value: "5"
+        - name: SALES_SITE_PEAK
+          value: "6"
+        - name: SUPPORT_SHAPE
+          value: steady
+        - name: SUPPORT_RATE
+          value: "4"
+        - name: PERIOD
+          value: 10m
+        - name: MIX
+          value: get:80,delay:10,404:5,500:5
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+        - name: demo-ca
+          mountPath: /etc/demo-ca
+          readOnly: true
+      volumes:
+      - name: scripts
+        configMap:
+          name: traffic-shapes
+      # The demo CA, which signed www-edge's certificates. make config
+      # creates the Secret from build/certs/demo.
+      - name: demo-ca
+        secret:
+          secretName: demo-ca

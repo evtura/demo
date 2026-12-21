@@ -1,0 +1,23 @@
+[
+  {
+    "comment": "The four workspaces of the route attachment example: infra owns the proxies and the telemetry entry point, web owns www.example.com and the listener, sales and support attach their own routes to it.",
+    "ref": "ws:infra",
+    "path": "/workspaces",
+    "body": {"name": "infra", "description": "IT Infrastructure: the Envoy fleet, its xDS server, and where every proxy's metrics come in."}
+  },
+  {
+    "ref": "ws:web",
+    "path": "/workspaces",
+    "body": {"name": "web", "description": "IT Web: www.example.com, its listener and backend, which other teams attach routes to."}
+  },
+  {
+    "ref": "ws:sales",
+    "path": "/workspaces",
+    "body": {"name": "sales", "description": "Sales: /sales on www.example.com, and its own domain sales.example.com."}
+  },
+  {
+    "ref": "ws:support",
+    "path": "/workspaces",
+    "body": {"name": "support", "description": "Support: /support on www.example.com."}
+  }
+]

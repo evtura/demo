@@ -1,0 +1,230 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: db-pvc
+  labels:
+    app: postgres
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  # Optional: specify storage class if you have specific requirements
+  # storageClassName: "your-storage-class"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      # fsGroup only grants group read/write on the PVC - it does not chown
+      # it, and initdb needs to own its data directory (it calls chmod on
+      # it directly). Fix ownership once, as root, before Postgres starts.
+      initContainers:
+      - name: fix-data-dir-ownership
+        image: postgres:17
+        command: ["chown", "-R", "999:999", "/var/lib/postgresql/evtura"]
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+        volumeMounts:
+        - name: db-data
+          mountPath: /var/lib/postgresql/evtura
+      containers:
+      - name: postgres
+        image: postgres:17
+        ports:
+        - containerPort: 5432
+        securityContext:
+          allowPrivilegeEscalation: true
+          runAsNonRoot: true
+          runAsUser: 999
+          runAsGroup: 999
+        env:
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: db-env
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: db-env
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: db-env
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-env
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-env
+              key: DB_PASSWORD
+        - name: DB_SERVER_SSL_MODE
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-env
+              key: DB_SERVER_SSL_MODE
+        volumeMounts:
+        - name: db-tls
+          mountPath: /var/lib/postgresql/data/certs
+          readOnly: true
+        - name: db-data
+          mountPath: /var/lib/postgresql/evtura
+        command:
+        - /bin/bash
+        - -c
+        - |
+          set -xe
+          echo "Starting DB configuration..."
+          BIND_ADDRESS="0.0.0.0"
+
+          if [ ! -f /var/lib/postgresql/evtura/PG_VERSION ]; then
+              echo "Initializing PostgreSQL database..."
+              initdb -D /var/lib/postgresql/evtura --auth-host=cert --auth-local=trust
+
+          mkdir -p /var/lib/postgresql/evtura
+          mkdir -p /var/lib/postgresql/evtura/certs
+          cp /var/lib/postgresql/data/certs/db-* /var/lib/postgresql/evtura/certs
+          chmod 600 /var/lib/postgresql/evtura/certs/db-server.key
+          chmod 644 /var/lib/postgresql/evtura/certs/db-server.crt
+          chmod 644 /var/lib/postgresql/evtura/certs/db-ca.crt
+
+          # Update postgresql.conf for SSL
+          cat >> /var/lib/postgresql/evtura/postgresql.conf << EOF
+              log_min_messages = 'DEBUG1'
+              # SSL Configuration
+              ssl = ${DB_SERVER_SSL_MODE}
+              ssl_cert_file = 'certs/db-server.crt'
+              ssl_key_file = 'certs/db-server.key'
+              ssl_ca_file = 'certs/db-ca.crt'
+              ssl_ciphers = 'HIGH:MEDIUM:+3DES:!aNULL'
+              ssl_prefer_server_ciphers = on
+              ssl_ecdh_curve = 'prime256v1'
+
+              # Network settings
+              listen_addresses = '*'
+              port = ${DB_PORT}
+          EOF
+
+          # Update pg_hba.conf for certificate authentication
+          cat > /var/lib/postgresql/evtura/pg_hba.conf << EOF
+              # TYPE  DATABASE        USER            ADDRESS                 METHOD
+              local   all             postgres                                trust
+              hostssl all             all             0.0.0.0/0               scram-sha-256
+              hostnossl all           all             0.0.0.0/0               scram-sha-256
+              host    all             all             127.0.0.1/32            trust
+              host    all             all             ::1/128                 trust
+          EOF
+
+          # Start PostgreSQL temporarily for database creation
+          echo "Starting PostgreSQL temporarily for initialization..."
+          pg_ctl -D /var/lib/postgresql/evtura -l /var/lib/postgresql/evtura/logfile start
+
+          # Wait for PostgreSQL to start
+          until pg_isready -h ${BIND_ADDRESS} -p ${DB_PORT}; do
+              echo "Waiting for PostgreSQL to start..."
+              sleep 2
+          done
+          psql -U postgres -d postgres -c "ALTER USER postgres PASSWORD '${DB_PASSWORD}';"
+          # Create default database if specified
+          if [ ! -z "$DB_NAME" ] && [ "$DB_NAME" != "postgres" ]; then
+              echo "Creating database: $DB_NAME"
+              export PGPASSWORD=$DB_PASSWORD
+              createdb -h ${BIND_ADDRESS} -p ${DB_PORT} "$DB_NAME"
+          fi
+
+          # Stop the temporary PostgreSQL instance
+          echo "Stopping temporary PostgreSQL instance..."
+          pg_ctl -D /var/lib/postgresql/evtura stop -m fast
+          echo "Database initialization completed."
+          fi
+
+          echo "Starting PostgreSQL server..."
+          exec postgres -D /var/lib/postgresql/evtura
+        # livenessProbe:
+        #   exec:
+        #     command:
+        #     - pg_isready
+        #     - -U
+        #     - postgres
+        #   initialDelaySeconds: 30
+        #   periodSeconds: 10
+        # readinessProbe:
+        #   exec:
+        #     command:
+        #     - pg_isready
+        #     - -U
+        #     - postgres
+        #   initialDelaySeconds: 5
+        #   periodSeconds: 5
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+      volumes:
+      - name: db-tls
+        secret:
+          secretName: db-tls
+          defaultMode: 0600
+      - name: db-data
+        persistentVolumeClaim:
+          claimName: db-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ext-postgres
+  labels:
+    app: postgres
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 35432
+    targetPort: 5432
+    protocol: TCP
+  selector:
+    app: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5432
+    targetPort: 5432
+    protocol: TCP
+  selector:
+    app: postgres

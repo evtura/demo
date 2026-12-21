@@ -1,0 +1,12 @@
+[
+  {
+    "comment": "The Claude AI provider every demo workflow runs on: the Claude Platform API key (CLAUDE_PLATFORM_WORKSPACE_API_KEY) and the models Evtura may use through it. It's global (no workspace). Saving it, Evtura checks through the Claude API that these models are on the account and that the skills it needs are installed there, which is why make demo/ai syncs the Evtura toolkit's skills first, with the same key. Shared with web, whose workspace workflow (30-web.json) uses it; the global workflows don't need sharing.",
+    "confirm": {"title": "Step 2 of 5: the AI provider", "what": "Creates the Evtura AI provider claude-demo with Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5, using your CLAUDE_PLATFORM_WORKSPACE_API_KEY.\nEvtura stores the key UNENCRYPTED in its database, to call Claude when a workflow runs. Use a key you can revoke.", "cost": "Free: creating it checks your account's models and skills through the Claude API, which isn't billed. Nothing runs a model yet.", "undo": "make demo/ai/remove"},
+    "ref": "ai:claude-demo",
+    "path": "/ai/claude/providers",
+    "body": {"name": "claude-demo", "description": "The demo's Claude account, for its validation workflows.",
+      "apiKey": "{{env:CLAUDE_PLATFORM_WORKSPACE_API_KEY}}",
+      "models": [{"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5"}]},
+    "admin": {"locked": false, "disabled": false, "sharing": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}}
+  }
+]

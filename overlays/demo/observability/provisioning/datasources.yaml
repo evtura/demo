@@ -1,0 +1,47 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# One datasource per workspace's metric store, each to its store's read
+# listener (the sidecar's plain port 9090). The dashboards depend on them by
+# uid. Read-only in the UI.
+apiVersion: 1
+
+# The single shared Prometheus of earlier versions of the demo.
+deleteDatasources:
+- name: Prometheus
+  orgId: 1
+
+datasources:
+- name: Prometheus (infra)
+  uid: prom-infra
+  type: prometheus
+  access: proxy
+  url: http://prometheus-infra:9090
+  isDefault: true
+  editable: false
+  jsonData:
+    timeInterval: 15s
+- name: Prometheus (web)
+  uid: prom-web
+  type: prometheus
+  access: proxy
+  url: http://prometheus-web:9090
+  editable: false
+  jsonData:
+    timeInterval: 15s
+- name: Prometheus (sales)
+  uid: prom-sales
+  type: prometheus
+  access: proxy
+  url: http://prometheus-sales:9090
+  editable: false
+  jsonData:
+    timeInterval: 15s
+- name: Prometheus (support)
+  uid: prom-support
+  type: prometheus
+  access: proxy
+  url: http://prometheus-support:9090
+  editable: false
+  jsonData:
+    timeInterval: 15s

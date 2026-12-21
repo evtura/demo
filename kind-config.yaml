@@ -1,0 +1,67 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# kind cluster topology used by `make kind-create`.
+# 1 control-plane + 2 worker nodes - enough to exercise the Evtura
+# StatefulSet's pods spread across real separate nodes, which a
+# single-node kind cluster can't do.
+#
+# Deliberately no `name:` field here - the Makefile always passes
+# `--name $(KIND_CLUSTER_NAME)` explicitly on the `kind create cluster`
+# command line, and a CLI --name overrides a config-file name anyway, so
+# keeping it out avoids two sources of truth going stale relative to each
+# other.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  # Publishes the two LoadBalancer services' pinned NodePorts (see
+  # overlays/kind/kustomization.yaml) to host ports, so
+  # `localhost:10440`/`localhost:10441` work with no extra steps after
+  # `make deploy`. The host ports are placeholders that `make kind/create`
+  # fills in from the API_HOST_PORT and POSTGRES_HOST_PORT settings (five ports
+  # in a row from HOST_PORT_BASE, 10440-10444, with the demo's three below),
+  # so this file isn't passed to kind as it is;
+  # the filled-in copy is build/kind-config.yaml. Vanilla kind has no cloud-provider
+  # integration, so type: LoadBalancer services never get a real external
+  # IP on their own (see overlays/kind). One node's
+  # mapping is enough - kube-proxy makes NodePorts reachable cluster-wide,
+  # regardless of which node a pod actually lands on.
+  #
+  # Every port is published on the HOST_LISTEN_ADDRESS setting's address,
+  # which `make kind/create` fills in: 127.0.0.1 unless you set another, so
+  # this machine only. Without a listenAddress, kind publishes on
+  # 0.0.0.0, so anyone on the same network (office Wi-Fi, a cafe) could reach
+  # Grafana, which needs no login, and Postgres directly. Nothing here needs
+  # another machine to reach them. Like the ports, the address is fixed when
+  # the cluster is created.
+  extraPortMappings:
+  - containerPort: 30843
+    hostPort: ${API_HOST_PORT}
+    protocol: TCP
+    listenAddress: "${HOST_LISTEN_ADDRESS}"
+  - containerPort: 30432
+    hostPort: ${POSTGRES_HOST_PORT}
+    protocol: TCP
+    listenAddress: "${HOST_LISTEN_ADDRESS}"
+  # The demo's ports (overlays/demo): Grafana and the Envoy fleet's
+  # listeners. `make kind/create` keeps this block only with the demo
+  # (OVERLAY_DIR=overlays/demo, the default), so with OVERLAY_DIR=overlays/kind
+  # a busy demo port here doesn't stop the cluster being created. The node ports are pinned in
+  # the demo's Services. See scripts/kind-ports.sh.
+  # demo:begin
+  - containerPort: 30300
+    hostPort: ${GRAFANA_HOST_PORT}
+    protocol: TCP
+    listenAddress: "${HOST_LISTEN_ADDRESS}"
+  - containerPort: 30100
+    hostPort: ${DEMO_ENVOY_HOST_PORT}
+    protocol: TCP
+    listenAddress: "${HOST_LISTEN_ADDRESS}"
+  - containerPort: 30443
+    hostPort: ${DEMO_ENVOY_TLS_HOST_PORT}
+    protocol: TCP
+    listenAddress: "${HOST_LISTEN_ADDRESS}"
+  # demo:end
+- role: worker
+- role: worker

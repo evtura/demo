@@ -1,0 +1,7 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# Every store is push-only: its workspace's Evtura pipeline writes to it with
+# remote write, through the sidecar. Nothing is scraped.
+global:
+  evaluation_interval: 15s

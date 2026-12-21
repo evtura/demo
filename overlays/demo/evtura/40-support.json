@@ -1,0 +1,54 @@
+[
+  {
+    "comment": "Support's client certificate for writing to its own metric store, prometheus-support: the store's sidecar lets in this certificate and no other. Its own: no other team holds its key.",
+    "ref": "cert:support-metrics-writer",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:support}}", "name": "metrics-writer", "description": "Support's client certificate for writing to Prometheus.", "cert": "{{file:build/certs/demo/writer-support.crt}}", "key": "{{file:build/certs/demo/writer-support.key}}"}
+  },
+  {
+    "comment": "Support's paths on IT Web's www.example.com: a route set attached to rc-www/www-vh, and its own cluster.",
+    "ref": "cfg:support",
+    "path": "/envoy/configs",
+    "body": {"workspace": "{{ws:support}}", "kind": "attached", "parent": "{{cfg:www-edge}}", "name": "support",
+      "description": "/support on www.example.com.",
+      "resources": [
+        {"type": "evtura.v1.RouteSet", "data": {
+          "name": "support-paths", "parentVirtualHost": "rc-www/www-vh",
+          "routes": [
+            {"match": {"path_separated_prefix": "/support"},
+             "route": {"cluster": "support-api", "timeout": "5s", "regex_rewrite": {"pattern": {"regex": "^/support/"}, "substitution": "/"}}}
+          ]}},
+        {"type": "envoy.config.cluster.v3.Cluster", "data": {
+          "name": "support-api", "type": "STRICT_DNS", "connect_timeout": "1s",
+          "dns_refresh_rate": "5s", "respect_dns_ttl": false,
+          "load_assignment": {"cluster_name": "support-api", "endpoints": [{"lb_endpoints": [{"endpoint": {"address": {"socket_address": {"address": "support-api.evtura-envoy-fleet.svc.cluster.local", "port_value": 8080}}}}]}]},
+          "health_checks": [{"timeout": "1s", "interval": "2s", "unhealthy_threshold": 2, "healthy_threshold": 1, "http_health_check": {"path": "/status/200"}}],
+          "outlier_detection": {"consecutive_5xx": 5, "interval": "5s", "base_ejection_time": "30s", "max_ejection_percent": 50}}}
+      ]}
+  },
+  {
+    "comment": "Support's metrics, from infra's workspace connector: only the data points of support.",
+    "ref": "otel:support-batch",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:support}}", "name": "support-batch",
+      "component": {"componentType": "processor", "identifier": "batch", "data": {"timeout": "5s"}}}
+  },
+  {
+    "ref": "otel:support-prom",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:support}}", "name": "support-prom",
+      "component": {"componentType": "exporter", "identifier": "prometheusremotewrite",
+        "data": {"endpoint": "https://prometheus-support.evtura-observability.svc:9443/api/v1/write",
+          "tls": {"evtura_cert": "{{cert:support-metrics-writer}}", "evtura_ca": "{{cert:demo-ca}}"},
+          "resource_to_telemetry_conversion": {"enabled": true}, "add_metric_suffixes": true}}}
+  },
+  {
+    "ref": "otel:support-metrics",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:support}}", "name": "support-metrics",
+      "component": {"componentType": "servicePipeline", "identifier": "metrics",
+        "receivers": ["{{otel:workspace-connector}}"],
+        "processors": ["{{otel:support-batch}}"],
+        "exporters": ["{{otel:support-prom}}"]}}
+  }
+]

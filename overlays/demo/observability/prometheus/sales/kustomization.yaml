@@ -1,0 +1,36 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The sales workspace's store: prometheus-sales, written only by sales'
+# exporter (sales-prom), with sales' writer certificate.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../base
+
+nameSuffix: -sales
+
+labels:
+- pairs:
+    store: sales
+  includeSelectors: true
+
+configMapGenerator:
+- name: prometheus-sidecar
+  files:
+  - envoy.yaml=sidecar.yaml
+
+patches:
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: prometheus
+    spec:
+      template:
+        spec:
+          volumes:
+          - name: tls
+            secret:
+              secretName: prometheus-sales-tls

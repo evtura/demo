@@ -1,0 +1,15 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# One workspace's store, unnamed: each overlay in ../ makes it
+# prometheus-<store>.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- prometheus.yaml
+
+configMapGenerator:
+- name: prometheus-config
+  files:
+  - prometheus.yml

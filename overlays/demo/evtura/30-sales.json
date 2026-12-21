@@ -1,0 +1,86 @@
+[
+  {
+    "comment": "Sales' own certificate for sales.example.com, signed by the demo CA (scripts/generate-demo-certs.sh). Sales', not IT Web's: sales-site's VirtualHostTls uses it.",
+    "ref": "cert:sales-site-tls",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:sales}}", "name": "sales-site-tls", "description": "TLS for sales.example.com.", "cert": "{{file:build/certs/demo/sales-site.crt}}", "key": "{{file:build/certs/demo/sales-site.key}}"}
+  },
+  {
+    "comment": "Sales' client certificate for writing to its own metric store, prometheus-sales: the store's sidecar lets in this certificate and no other. Its own: no other team holds its key.",
+    "ref": "cert:sales-metrics-writer",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:sales}}", "name": "metrics-writer", "description": "Sales' client certificate for writing to Prometheus.", "cert": "{{file:build/certs/demo/writer-sales.crt}}", "key": "{{file:build/certs/demo/writer-sales.key}}"}
+  },
+  {
+    "comment": "Sales' paths on IT Web's www.example.com: a route set attached to rc-www/www-vh, and its own cluster. No publishTarget: an attached config goes wherever its parent goes.",
+    "ref": "cfg:sales",
+    "path": "/envoy/configs",
+    "body": {"workspace": "{{ws:sales}}", "kind": "attached", "parent": "{{cfg:www-edge}}", "name": "sales",
+      "description": "/sales on www.example.com.",
+      "resources": [
+        {"type": "evtura.v1.RouteSet", "data": {
+          "name": "sales-paths", "parentVirtualHost": "rc-www/www-vh",
+          "routes": [
+            {"match": {"path": "/sales/health"}, "direct_response": {"status": 200}},
+            {"match": {"path_separated_prefix": "/sales"},
+             "route": {"cluster": "sales-api", "timeout": "5s", "regex_rewrite": {"pattern": {"regex": "^/sales/"}, "substitution": "/"}}}
+          ]}},
+        {"type": "envoy.config.cluster.v3.Cluster", "data": {
+          "name": "sales-api", "type": "STRICT_DNS", "connect_timeout": "1s",
+          "dns_refresh_rate": "5s", "respect_dns_ttl": false,
+          "load_assignment": {"cluster_name": "sales-api", "endpoints": [{"lb_endpoints": [{"endpoint": {"address": {"socket_address": {"address": "sales-api.evtura-envoy-fleet.svc.cluster.local", "port_value": 8080}}}}]}]},
+          "health_checks": [{"timeout": "1s", "interval": "2s", "unhealthy_threshold": 2, "healthy_threshold": 1, "http_health_check": {"path": "/status/200"}}],
+          "outlier_detection": {"consecutive_5xx": 5, "interval": "5s", "base_ejection_time": "30s", "max_ejection_percent": 50}}}
+      ]}
+  },
+  {
+    "comment": "Sales' own domain, sales.example.com: a virtual host attached to rc-www, in a config of its own, with its own cluster, and its own certificate. The VirtualHostTls makes Evtura copy www-edge's https-443 filter chain for SNI sales.example.com, with Sales' certificate instead of IT Web's. The site is then HTTPS only: in rc-www, which http-80 uses too, Evtura answers 421 for sales.example.com, so the name is never served under IT Web's certificate or none.",
+    "ref": "cfg:sales-site",
+    "path": "/envoy/configs",
+    "body": {"workspace": "{{ws:sales}}", "kind": "attached", "parent": "{{cfg:www-edge}}", "name": "sales-site",
+      "description": "sales.example.com.",
+      "resources": [
+        {"type": "envoy.config.route.v3.VirtualHost", "data": {
+          "name": "rc-www/sales-vh", "domains": ["sales.example.com"],
+          "routes": [{"match": {"prefix": "/"}, "route": {"cluster": "sales-web", "timeout": "15s"}}]}},
+        {"type": "evtura.v1.Secret.Cert", "data": {"uuid": "{{cert:sales-site-tls}}", "name": "sales-site-tls", "usage": "tlsCertificate"}},
+        {"type": "evtura.v1.VirtualHostTls", "data": {
+          "virtualHost": "rc-www/sales-vh",
+          "downstreamTlsContext": {"common_tls_context": {
+            "tls_params": {"tls_minimum_protocol_version": "TLSv1_2"},
+            "tls_certificate_sds_secret_configs": [{"name": "sales-site-tls"}],
+            "alpn_protocols": ["h2", "http/1.1"]}}}},
+        {"type": "envoy.config.cluster.v3.Cluster", "data": {
+          "name": "sales-web", "type": "STRICT_DNS", "connect_timeout": "1s",
+          "dns_refresh_rate": "5s", "respect_dns_ttl": false,
+          "load_assignment": {"cluster_name": "sales-web", "endpoints": [{"lb_endpoints": [{"endpoint": {"address": {"socket_address": {"address": "sales-web.evtura-envoy-fleet.svc.cluster.local", "port_value": 8080}}}}]}]},
+          "health_checks": [{"timeout": "1s", "interval": "2s", "unhealthy_threshold": 2, "healthy_threshold": 1, "http_health_check": {"path": "/status/200"}}],
+          "outlier_detection": {"consecutive_5xx": 5, "interval": "5s", "base_ejection_time": "30s", "max_ejection_percent": 50}}}
+      ]}
+  },
+  {
+    "comment": "Sales' metrics, from infra's workspace connector: only the data points of sales and sales-site.",
+    "ref": "otel:sales-batch",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:sales}}", "name": "sales-batch",
+      "component": {"componentType": "processor", "identifier": "batch", "data": {"timeout": "5s"}}}
+  },
+  {
+    "ref": "otel:sales-prom",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:sales}}", "name": "sales-prom",
+      "component": {"componentType": "exporter", "identifier": "prometheusremotewrite",
+        "data": {"endpoint": "https://prometheus-sales.evtura-observability.svc:9443/api/v1/write",
+          "tls": {"evtura_cert": "{{cert:sales-metrics-writer}}", "evtura_ca": "{{cert:demo-ca}}"},
+          "resource_to_telemetry_conversion": {"enabled": true}, "add_metric_suffixes": true}}}
+  },
+  {
+    "ref": "otel:sales-metrics",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:sales}}", "name": "sales-metrics",
+      "component": {"componentType": "servicePipeline", "identifier": "metrics",
+        "receivers": ["{{otel:workspace-connector}}"],
+        "processors": ["{{otel:sales-batch}}"],
+        "exporters": ["{{otel:sales-prom}}"]}}
+  }
+]

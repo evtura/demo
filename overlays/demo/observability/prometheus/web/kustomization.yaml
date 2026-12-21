@@ -1,0 +1,36 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The web workspace's store: prometheus-web, written only by web'
+# exporter (web-prom), with web's writer certificate.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../base
+
+nameSuffix: -web
+
+labels:
+- pairs:
+    store: web
+  includeSelectors: true
+
+configMapGenerator:
+- name: prometheus-sidecar
+  files:
+  - envoy.yaml=sidecar.yaml
+
+patches:
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: prometheus
+    spec:
+      template:
+        spec:
+          volumes:
+          - name: tls
+            secret:
+              secretName: prometheus-web-tls

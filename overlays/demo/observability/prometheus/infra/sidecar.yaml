@@ -1,0 +1,131 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The infra store's sidecar: the only way into its Prometheus, which listens
+# on 127.0.0.1:9091 (../base/prometheus.yaml). The four stores' sidecars are
+# the same except for the store's name and the one writer each lets in.
+#
+# :9443  Writes. Mutual TLS: the store's own certificate, and a client
+#        certificate the demo CA signed for metrics-writer-infra and nothing
+#        else: infra's writer, whose key only the infra workspace holds (its
+#        Cert metrics-writer in Evtura). Only POST /api/v1/write passes.
+# :9090  Reads, plain HTTP, for Grafana and the kubelet's probes. Any write
+#        path, and the admin API, gets a 403.
+#
+# The TLS files are the Secret prometheus-infra-tls, which make config creates
+# from build/certs/demo.
+static_resources:
+  listeners:
+  - name: write
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 9443
+    filter_chains:
+    - transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+          require_client_certificate: true
+          common_tls_context:
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_2
+            tls_certificates:
+            - certificate_chain:
+                filename: /etc/prometheus-tls/tls.crt
+              private_key:
+                filename: /etc/prometheus-tls/tls.key
+            validation_context:
+              trusted_ca:
+                filename: /etc/prometheus-tls/ca.crt
+              # This workspace's writer only.
+              match_typed_subject_alt_names:
+              - san_type: DNS
+                matcher:
+                  exact: metrics-writer-infra
+      filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: write
+          normalize_path: true
+          merge_slashes: true
+          path_with_escaped_slashes_action: REJECT_REQUEST
+          route_config:
+            name: write
+            virtual_hosts:
+            - name: prometheus
+              domains: ["*"]
+              routes:
+              - match:
+                  path: /api/v1/write
+                  headers:
+                  - name: ":method"
+                    string_match:
+                      exact: POST
+                route:
+                  cluster: prometheus
+                  timeout: 30s
+              - match:
+                  prefix: /
+                direct_response:
+                  status: 404
+          http_filters:
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  - name: read
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 9090
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: read
+          normalize_path: true
+          merge_slashes: true
+          path_with_escaped_slashes_action: REJECT_REQUEST
+          route_config:
+            name: read
+            virtual_hosts:
+            - name: prometheus
+              domains: ["*"]
+              routes:
+              # Writes only come in on 9443, with the writer's certificate.
+              - match:
+                  prefix: /api/v1/write
+                direct_response:
+                  status: 403
+              - match:
+                  prefix: /api/v1/otlp
+                direct_response:
+                  status: 403
+              - match:
+                  prefix: /api/v1/admin
+                direct_response:
+                  status: 403
+              - match:
+                  prefix: /
+                route:
+                  cluster: prometheus
+                  timeout: 120s
+          http_filters:
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  - name: prometheus
+    type: STATIC
+    connect_timeout: 1s
+    load_assignment:
+      cluster_name: prometheus
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 127.0.0.1
+                port_value: 9091

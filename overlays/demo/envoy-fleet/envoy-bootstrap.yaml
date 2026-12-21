@@ -1,0 +1,210 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# Bootstrap for every Envoy in the fleet. It only says how to reach Evtura,
+# and how Evtura reaches it: all of www-edge's listeners, routes and clusters
+# come over ADS from the infra-xds Envoy server, published by the Envoy
+# configs of the web, sales and support workspaces. node.id is the pod name
+# (--service-node in envoy-nodes.yaml), matching the Envoy node resources make
+# demo/configure creates.
+#
+# Every connection to and from Evtura is mutual TLS, with the demo CA on both
+# sides: ADS and the stats sink present the fleet's
+# client certificate. The files are the Secret demo-fleet-tls, which make
+# config creates from build/certs/demo (scripts/generate-demo-certs.sh).
+#
+# The admin API is only on 127.0.0.1 here. The listener Evtura's admin proxy
+# reaches it through, with mutual TLS, is published by Evtura itself: infra's
+# Envoy config node-admin (overlays/demo/evtura/10-infra.json).
+node:
+  cluster: envoy-infra
+  # Evtura reads its settings from node.metadata.guppy, and refuses a node
+  # without it. accessKeys must include one of infra-xds's access keys. This
+  # one is in git, so it isn't a secret: it's here to show the mechanism.
+  metadata:
+    guppy:
+      accessKeys: ["demo-fleet-key"]
+
+dynamic_resources:
+  ads_config:
+    api_type: DELTA_GRPC  # Evtura serves delta xDS only ("not supported" otherwise)
+    transport_api_version: V3
+    grpc_services:
+    - envoy_grpc:
+        cluster_name: evtura_xds
+  lds_config:
+    ads: {}
+    resource_api_version: V3
+  cds_config:
+    ads: {}
+    resource_api_version: V3
+
+static_resources:
+  listeners:
+  # For the kubelet's probes, which can't present a client certificate or
+  # reach 127.0.0.1: /ready only. /ready answers 200 once Envoy has
+  # initialized: with its config from Evtura, or without it once the initial
+  # fetches time out (about 30s). Nothing else of the admin API is here.
+  - name: health
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 9902
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: health
+          route_config:
+            name: health
+            virtual_hosts:
+            - name: health
+              domains: ["*"]
+              routes:
+              - match:
+                  path: /ready
+                route:
+                  cluster: envoy_admin
+                  timeout: 2s
+              - match:
+                  prefix: /
+                direct_response:
+                  status: 404
+          http_filters:
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+  # Evtura's Envoy server (infra-xds, port 18000), on whichever member
+  # kube-proxy picks. Mutual TLS: the proxy checks Evtura's certificate (the
+  # Cert infra-xds-tls) against the demo CA, and presents the fleet's, which
+  # infra-xds requires (clientAuthType verifyClientCert). ALPN h2: the xDS
+  # server is gRPC.
+  - name: evtura_xds
+    type: STRICT_DNS
+    connect_timeout: 2s
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config:
+          http2_protocol_options:
+            connection_keepalive:
+              interval: 30s
+              timeout: 5s
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        sni: ext-evtura-envoy.evtura.svc.cluster.local
+        common_tls_context:
+          alpn_protocols: ["h2"]
+          tls_certificates:
+          - certificate_chain:
+              filename: /etc/demo-fleet-tls/client.crt
+            private_key:
+              filename: /etc/demo-fleet-tls/client.key
+          validation_context:
+            trusted_ca:
+              filename: /etc/demo-fleet-tls/ca.crt
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher:
+                exact: ext-evtura-envoy.evtura.svc.cluster.local
+    load_assignment:
+      cluster_name: evtura_xds
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: ext-evtura-envoy.evtura.svc.cluster.local
+                port_value: 18000
+  # Evtura's Otel receiver (infra-otlp, port 4317), where the stats sink
+  # below sends every stat. Mutual TLS, as for ADS: Evtura requires TLS on a
+  # receiver whose pipeline runs evtura_attributes_v1, because the proxies'
+  # version gauges identify them, and infra-otlp asks for a client
+  # certificate the demo CA signed (evtura_client_ca).
+  - name: evtura_otlp
+    type: STRICT_DNS
+    connect_timeout: 2s
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config:
+          http2_protocol_options: {}
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        sni: ext-evtura-otel.evtura.svc.cluster.local
+        common_tls_context:
+          alpn_protocols: ["h2"]
+          tls_certificates:
+          - certificate_chain:
+              filename: /etc/demo-fleet-tls/client.crt
+            private_key:
+              filename: /etc/demo-fleet-tls/client.key
+          validation_context:
+            trusted_ca:
+              filename: /etc/demo-fleet-tls/ca.crt
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher:
+                exact: ext-evtura-otel.evtura.svc.cluster.local
+    load_assignment:
+      cluster_name: evtura_otlp
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: ext-evtura-otel.evtura.svc.cluster.local
+                port_value: 4317
+  # The admin API on 127.0.0.1, behind the health listener. (node-admin's
+  # admin-tls listener has a cluster of its own: a cluster from Evtura can't
+  # share a name with one from the bootstrap.)
+  - name: envoy_admin
+    type: STATIC
+    connect_timeout: 1s
+    load_assignment:
+      cluster_name: envoy_admin
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 127.0.0.1
+                port_value: 9901
+
+# Every stat goes to Evtura as OTLP metrics. With tag-extracted names, the
+# parts of a stat name that identify a listener, cluster, route or response
+# code arrive as attributes (envoy.cluster_name and so on). Evtura's
+# evtura_attributes_v1 processor reads them to tell which config, and so
+# which workspace, each data point belongs to.
+stats_sinks:
+- name: envoy.stat_sinks.open_telemetry
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.stat_sinks.open_telemetry.v3.SinkConfig
+    grpc_service:
+      envoy_grpc:
+        cluster_name: evtura_otlp
+    emit_tags_as_attributes: true
+    use_tag_extracted_name: true
+    report_counters_as_deltas: false
+    report_histograms_as_deltas: false
+    # Which proxy sent a metric needs nothing here: evtura_attributes_v1
+    # identifies the node from the version gauges Evtura serves it, and adds
+    # evtura.node_id (evtura_node_id in Prometheus).
+stats_flush_interval: 10s
+
+# Inside the pod only. Whoever reads /stats can read the node's version
+# gauges, which identify it to evtura_attributes_v1: the admin API is a
+# credential, so it's reached only through node-admin's admin-tls listener, by
+# Evtura's admin proxy, which lets only the infra team use it.
+admin:
+  address:
+    socket_address:
+      address: 127.0.0.1
+      port_value: 9901

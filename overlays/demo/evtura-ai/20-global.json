@@ -1,0 +1,36 @@
+[
+  {
+    "comment": "Every Envoy server, in any workspace, must listen on a port ext-evtura-envoy exposes (ENVOY_PORT_START-ENVOY_PORT_END, 18000-18004 by default): a server outside that range is unreachable from outside the cluster. A simple check, so Claude Haiku 5.5 at low effort, given only the fields it needs (the JSONata trims the request body).",
+    "confirm": {"title": "Step 3 of 5: a global workflow for Envoy server ports", "what": "From now on, every Envoy server created or changed, in any workspace, is held until Claude Haiku 5.5 checks that its port is within {{env:ENVOY_PORT_START}}-{{env:ENVOY_PORT_END}}.", "cost": "Billed to your Claude account: one Claude Haiku 5.5 request for every Envoy server change, until you remove the workflow.", "undo": "make demo/ai/remove"},
+    "ref": "wf:envoy-server-ports",
+    "path": "/validation/workflow/definitions",
+    "body": {"name": "envoy-server-ports", "description": "Envoy servers listen within the ports Evtura exposes.",
+      "provider": "{{ai:claude-demo}}", "model": "claude-haiku-5-5",
+      "resourceTypes": ["envoy/server"], "operations": ["create_queued", "update_queued"],
+      "stages": [
+        {"type": "start", "next": "check"},
+        {"id": "check", "type": "prompt", "effort": 1,
+          "inlineRequestBody": {"enabled": true, "jsonataExpr": "{'name': name, 'address': address, 'port': port}"},
+          "prompt": "You check one Evtura Envoy server change. The allowed ports are {{env:ENVOY_PORT_START}} to {{env:ENVOY_PORT_END}}, inclusive: the only ports Evtura exposes outside the cluster. The server's name, address and port are in the request body above. If the port is within the range, approve. If it is outside it, or missing, reject, and say which port and what the range is. Answer with only this JSON and nothing else: {\"status\": \"approved\" or \"rejected\", \"detail\": \"<one sentence>\"}",
+          "next": "end"},
+        {"type": "end"}
+      ]}
+  },
+  {
+    "comment": "Every Otel receiver must listen on ports ext-evtura-otel exposes (OTEL_PORT_START-OTEL_PORT_END, 4317-4321 by default). A workflow matches by resource type, so it runs on every Otel config change, and approves anything that isn't a receiver. Claude Haiku 5.5, low effort, given only the component type and endpoints.",
+    "confirm": {"title": "Step 4 of 5: a global workflow for Otel receiver ports", "what": "From now on, every Otel config created or changed, in any workspace, is held until Claude Haiku 5.5 checks it: receivers must listen within {{env:OTEL_PORT_START}}-{{env:OTEL_PORT_END}}, and other components pass.", "cost": "Billed to your Claude account: one Claude Haiku 5.5 request for EVERY Otel config change, not only receivers. The demo has 15 Otel configs, all checked again whenever make demo/configure sets the demo up from nothing.", "undo": "make demo/ai/remove"},
+    "ref": "wf:otel-receiver-ports",
+    "path": "/validation/workflow/definitions",
+    "body": {"name": "otel-receiver-ports", "description": "Otel receivers listen within the ports Evtura exposes.",
+      "provider": "{{ai:claude-demo}}", "model": "claude-haiku-5-5",
+      "resourceTypes": ["otel/config"], "operations": ["create_queued", "update_queued"],
+      "stages": [
+        {"type": "start", "next": "check"},
+        {"id": "check", "type": "prompt", "effort": 1,
+          "inlineRequestBody": {"enabled": true, "jsonataExpr": "{'name': name, 'componentType': component.componentType, 'endpoints': component.data.protocols.*.endpoint}"},
+          "prompt": "You check one Evtura Otel config change. Its name, component type and endpoints are in the request body above. If the component type is not receiver, approve. For a receiver, every endpoint is host:port, and every port must be within {{env:OTEL_PORT_START}} to {{env:OTEL_PORT_END}}, inclusive: the only ports Evtura exposes outside the cluster. Approve if they all are. Otherwise reject, and say which endpoint and what the range is. Answer with only this JSON and nothing else: {\"status\": \"approved\" or \"rejected\", \"detail\": \"<one sentence>\"}",
+          "next": "end"},
+        {"type": "end"}
+      ]}
+  }
+]

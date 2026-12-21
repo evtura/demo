@@ -1,0 +1,255 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The backends behind the demo's four Envoy clusters, one Deployment each, so
+# each team's backend can fail on its own (make demo/backend/scale
+# BACKEND=sales-api N=0). All four run go-httpbin, where every URL chooses
+# how a request behaves (/get fast, /delay/0.3 slow, /status/500 an error), so
+# the traffic generator can ask for slow or failing requests with no custom
+# code. Attached routes rewrite /sales/... and /support/... to /..., so the
+# same paths work behind every route.
+#
+#   web-frontend  IT Web's www.example.com (www-backends)
+#   sales-api     Sales' /sales on www.example.com (sales)
+#   sales-web     Sales' sales.example.com (sales-site)
+#   support-api   Support's /support on www.example.com (support)
+#
+# Each Service is headless, so DNS returns every pod's address and Envoy
+# (STRICT_DNS) sees each pod as its own host. Behind a ClusterIP, scaling a
+# backend would be invisible to Envoy's health checks and outlier detection.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-frontend
+  labels:
+    app: web-frontend
+    demo-role: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web-frontend
+  template:
+    metadata:
+      labels:
+        app: web-frontend
+        demo-role: backend
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: httpbin
+        image: mccutchen/go-httpbin:2.26.0
+        env:
+        - name: PORT
+          value: "8080"
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /status/200
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          # Deliberately low, so one pod can't keep up with a big spike:
+          # scaling down then shows rising latency, not only errors.
+          limits:
+            cpu: 25m
+            memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-frontend
+  labels:
+    app: web-frontend
+    demo-role: backend
+spec:
+  clusterIP: None
+  selector:
+    app: web-frontend
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sales-api
+  labels:
+    app: sales-api
+    demo-role: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sales-api
+  template:
+    metadata:
+      labels:
+        app: sales-api
+        demo-role: backend
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: httpbin
+        image: mccutchen/go-httpbin:2.26.0
+        env:
+        - name: PORT
+          value: "8080"
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /status/200
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          # Deliberately low, so one pod can't keep up with a big spike:
+          # scaling down then shows rising latency, not only errors.
+          limits:
+            cpu: 25m
+            memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sales-api
+  labels:
+    app: sales-api
+    demo-role: backend
+spec:
+  clusterIP: None
+  selector:
+    app: sales-api
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sales-web
+  labels:
+    app: sales-web
+    demo-role: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sales-web
+  template:
+    metadata:
+      labels:
+        app: sales-web
+        demo-role: backend
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: httpbin
+        image: mccutchen/go-httpbin:2.26.0
+        env:
+        - name: PORT
+          value: "8080"
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /status/200
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          # Deliberately low, so one pod can't keep up with a big spike:
+          # scaling down then shows rising latency, not only errors.
+          limits:
+            cpu: 25m
+            memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sales-web
+  labels:
+    app: sales-web
+    demo-role: backend
+spec:
+  clusterIP: None
+  selector:
+    app: sales-web
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: support-api
+  labels:
+    app: support-api
+    demo-role: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: support-api
+  template:
+    metadata:
+      labels:
+        app: support-api
+        demo-role: backend
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: httpbin
+        image: mccutchen/go-httpbin:2.26.0
+        env:
+        - name: PORT
+          value: "8080"
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /status/200
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          # Deliberately low, so one pod can't keep up with a big spike:
+          # scaling down then shows rising latency, not only errors.
+          limits:
+            cpu: 25m
+            memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: support-api
+  labels:
+    app: support-api
+    demo-role: backend
+spec:
+  clusterIP: None
+  selector:
+    app: support-api
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http

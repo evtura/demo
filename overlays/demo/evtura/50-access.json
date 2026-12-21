@@ -1,0 +1,54 @@
+[
+  {
+    "comment": "Each sample user (make deploy creates them, with mcp-server-user only, so they can connect to Evtura's MCP server) gets roles in their own team's workspace, and nowhere else. Every grant names its workspace (selectedWorkspaces), which must exist first: 00-workspaces.json creates them. The roles are added to what the user has; make demo/reset takes them away again. A user who isn't in SAMPLE_USERS is skipped. No workspace, user or AI provider role, so none of them can change a workspace or see another team's resources; GET /workspaces lists each user just their own team's workspace. The all-resources-* bundles aren't used on purpose: they include the user and workspace roles, which apply across all workspaces even when a grant names one.\n\nIzzy: workspace admin of infra. Create, change and delete every resource and its admin settings (locked, disabled, sharing). That includes the nodes, so Izzy may use their Envoy admin API through Evtura's admin proxy (GET and POST): nobody else can, since the nodes are infra's, and sharing them with web lets web publish to them, not use them.",
+    "ref": "grant:izzy",
+    "grant": {"user": "izzy",
+      "roles": [
+        {"role": "cert-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}"]}},
+        {"role": "envoy-server-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}"]}},
+        {"role": "envoy-node-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}"]}},
+        {"role": "envoy-config-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}"]}},
+        {"role": "otel-config-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}"]}},
+        {"role": "validation-workflow-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}"]}}
+      ]}
+  },
+  {
+    "comment": "Walter: workspace admin of web, the same roles as Izzy in infra.",
+    "ref": "grant:walter",
+    "grant": {"user": "walter",
+      "roles": [
+        {"role": "cert-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}},
+        {"role": "envoy-server-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}},
+        {"role": "envoy-node-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}},
+        {"role": "envoy-config-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}},
+        {"role": "otel-config-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}},
+        {"role": "validation-workflow-admin-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}"]}}
+      ]}
+  },
+  {
+    "comment": "Sam: workspace member of sales. Create, change and delete resources, but not their admin settings. Can create and change validation workflows but not delete them, answer their questions and abort their runs (validation-workflow-editor).",
+    "ref": "grant:sam",
+    "grant": {"user": "sam",
+      "roles": [
+        {"role": "cert-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:sales}}"]}},
+        {"role": "envoy-server-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:sales}}"]}},
+        {"role": "envoy-node-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:sales}}"]}},
+        {"role": "envoy-config-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:sales}}"]}},
+        {"role": "otel-config-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:sales}}"]}},
+        {"role": "validation-workflow-editor", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:sales}}"]}}
+      ]}
+  },
+  {
+    "comment": "Suzy: workspace member of support, the same roles as Sam in sales.",
+    "ref": "grant:suzy",
+    "grant": {"user": "suzy",
+      "roles": [
+        {"role": "cert-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:support}}"]}},
+        {"role": "envoy-server-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:support}}"]}},
+        {"role": "envoy-node-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:support}}"]}},
+        {"role": "envoy-config-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:support}}"]}},
+        {"role": "otel-config-manager", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:support}}"]}},
+        {"role": "validation-workflow-editor", "workspaces": {"type": "selectedWorkspaces", "selected": ["{{ws:support}}"]}}
+      ]}
+  }
+]

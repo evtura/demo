@@ -1,0 +1,104 @@
+[
+  {
+    "comment": "IT Web's certificate for www.example.com on :443, signed by the demo CA (scripts/generate-demo-certs.sh). It doesn't name sales.example.com: Evtura refuses a certificate that covers another config's domain, and Sales has its own (30-sales.json).",
+    "ref": "cert:www-tls",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:web}}", "name": "www-tls", "description": "TLS for www.example.com.", "cert": "{{file:build/certs/demo/www.crt}}", "key": "{{file:build/certs/demo/www.key}}"}
+  },
+  {
+    "comment": "Web's client certificate for writing to its own metric store, prometheus-web: the store's sidecar lets in this certificate and no other. Its own: no other team holds its key.",
+    "ref": "cert:web-metrics-writer",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:web}}", "name": "metrics-writer", "description": "Web's client certificate for writing to Prometheus.", "cert": "{{file:build/certs/demo/writer-web.crt}}", "key": "{{file:build/certs/demo/writer-web.key}}"}
+  },
+  {
+    "comment": "IT Web's own backend, in a config it keeps private: nobody else can route to web-frontend.",
+    "ref": "cfg:www-backends",
+    "path": "/envoy/configs",
+    "body": {"workspace": "{{ws:web}}", "kind": "direct", "name": "www-backends",
+      "description": "IT Web's own backend cluster; not shared.",
+      "publishTarget": {"targetType": "nodes", "nodes": ["{{node:envoy-infra-0}}", "{{node:envoy-infra-1}}"]},
+      "resources": [
+        {"type": "envoy.config.cluster.v3.Cluster", "data": {
+          "name": "web-frontend", "type": "STRICT_DNS", "connect_timeout": "1s",
+          "dns_refresh_rate": "5s", "respect_dns_ttl": false,
+          "load_assignment": {"cluster_name": "web-frontend", "endpoints": [{"lb_endpoints": [{"endpoint": {"address": {"socket_address": {"address": "web-frontend.evtura-envoy-fleet.svc.cluster.local", "port_value": 8080}}}}]}]},
+          "health_checks": [{"timeout": "1s", "interval": "2s", "unhealthy_threshold": 2, "healthy_threshold": 1, "http_health_check": {"path": "/status/200"}}],
+          "outlier_detection": {"consecutive_5xx": 5, "interval": "5s", "base_ejection_time": "30s", "max_ejection_percent": 50}}}
+      ]}
+  },
+  {
+    "comment": "The attach points: the listeners on :80 (HTTP) and :443 (HTTPS), the route configuration rc-www they share, and www.example.com's virtual host. Every route attached to rc-www is served on both. https-443's filter chain is a TLS template too (no server_names, an HCM with rds rc-www, and the tls_inspector listener filter): it's what Evtura copies for an attached config's own certificate (Sales' sales-site, 30-sales.json). Shared with sales and support so they can attach to them. The fault filter is listed in configurableHttpFilters, so each team can inject faults on its own routes only.",
+    "ref": "cfg:www-edge",
+    "path": "/envoy/configs",
+    "body": {"workspace": "{{ws:web}}", "kind": "direct", "name": "www-edge",
+      "description": "www.example.com on :80 and :443; other teams attach here.",
+      "publishTarget": {"targetType": "nodes", "nodes": ["{{node:envoy-infra-0}}", "{{node:envoy-infra-1}}"]},
+      "resources": [
+        {"type": "envoy.config.listener.v3.Listener", "data": {
+          "name": "http-80",
+          "address": {"socket_address": {"address": "0.0.0.0", "port_value": 80}},
+          "filter_chains": [{"filters": [{"name": "envoy.filters.network.http_connection_manager", "typed_config": {
+            "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+            "stat_prefix": "www", "codec_type": "AUTO", "strip_any_host_port": true,
+            "rds": {"config_source": {"ads": {}}, "route_config_name": "rc-www"},
+            "http_filters": [
+              {"name": "envoy.filters.http.fault", "typed_config": {"@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault"}},
+              {"name": "envoy.filters.http.router", "typed_config": {"@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router"}}
+            ]}}]}]}},
+        {"type": "envoy.config.listener.v3.Listener", "data": {
+          "name": "https-443",
+          "address": {"socket_address": {"address": "0.0.0.0", "port_value": 443}},
+          "listener_filters": [{"name": "envoy.filters.listener.tls_inspector", "typed_config": {"@type": "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector"}}],
+          "filter_chains": [{
+            "transport_socket": {"name": "envoy.transport_sockets.tls", "typed_config": {
+              "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+              "common_tls_context": {
+                "tls_params": {"tls_minimum_protocol_version": "TLSv1_2"},
+                "tls_certificate_sds_secret_configs": [{"name": "www-tls", "sds_config": {"ads": {}, "resource_api_version": "V3"}}],
+                "alpn_protocols": ["h2", "http/1.1"]}}},
+            "filters": [{"name": "envoy.filters.network.http_connection_manager", "typed_config": {
+            "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+            "stat_prefix": "www", "codec_type": "AUTO", "strip_any_host_port": true,
+            "rds": {"config_source": {"ads": {}}, "route_config_name": "rc-www"},
+            "http_filters": [
+              {"name": "envoy.filters.http.fault", "typed_config": {"@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault"}},
+              {"name": "envoy.filters.http.router", "typed_config": {"@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router"}}
+            ]}}]}]}},
+        {"type": "envoy.config.route.v3.RouteConfiguration", "data": {
+          "name": "rc-www",
+          "metadata": {"filter_metadata": {"evtura": {"configurableHttpFilters": ["envoy.filters.http.fault"]}}}}},
+        {"type": "envoy.config.route.v3.VirtualHost", "data": {
+          "name": "rc-www/www-vh", "domains": ["www.example.com"],
+          "metadata": {"filter_metadata": {"evtura": {"configurableHttpFilters": ["envoy.filters.http.fault"]}}},
+          "routes": [{"match": {"prefix": "/"}, "route": {"cluster": "web-frontend", "timeout": "15s"}}]}},
+        {"type": "evtura.v1.Secret.Cert", "data": {"uuid": "{{cert:www-tls}}", "name": "www-tls", "usage": "tlsCertificate"}}
+      ]},
+    "admin": {"locked": false, "disabled": false, "sharing": {"type": "selectedWorkspaces", "selected": ["{{ws:web}}", "{{ws:sales}}", "{{ws:support}}"]}}
+  },
+  {
+    "comment": "Web's metrics: whatever the workspace connector delivers to web, which is only web's own configs' data points.",
+    "ref": "otel:web-batch",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:web}}", "name": "web-batch",
+      "component": {"componentType": "processor", "identifier": "batch", "data": {"timeout": "5s"}}}
+  },
+  {
+    "ref": "otel:web-prom",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:web}}", "name": "web-prom",
+      "component": {"componentType": "exporter", "identifier": "prometheusremotewrite",
+        "data": {"endpoint": "https://prometheus-web.evtura-observability.svc:9443/api/v1/write",
+          "tls": {"evtura_cert": "{{cert:web-metrics-writer}}", "evtura_ca": "{{cert:demo-ca}}"},
+          "resource_to_telemetry_conversion": {"enabled": true}, "add_metric_suffixes": true}}}
+  },
+  {
+    "ref": "otel:web-metrics",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:web}}", "name": "web-metrics",
+      "component": {"componentType": "servicePipeline", "identifier": "metrics",
+        "receivers": ["{{otel:workspace-connector}}"],
+        "processors": ["{{otel:web-batch}}"],
+        "exporters": ["{{otel:web-prom}}"]}}
+  }
+]

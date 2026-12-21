@@ -1,0 +1,190 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The Envoy fleet: Envoy proxies with no configuration of their own, managed
+# by Evtura. A StatefulSet so the pod names are stable: envoy-infra-0 and
+# envoy-infra-1 are the node ids, and match the Envoy node resources in the
+# infra workspace. More replicas than there are node resources would connect
+# with ids Evtura doesn't know, so make demo/envoy/scale allows 0-2.
+#
+# Every connection to and from Evtura is mutual TLS (envoy-bootstrap.yaml). Each pod's admin API is reached only through
+# Evtura's admin proxy, on the pod's own pinned ClusterIP (the
+# envoy-infra-<n>-admin Services below), by a listener Evtura publishes.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: envoy-infra
+  labels:
+    app: envoy-infra
+spec:
+  serviceName: envoy-infra
+  replicas: 2
+  # Start and stop pods independently: one proxy waiting for config mustn't
+  # hold up the other.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: envoy-infra
+  template:
+    metadata:
+      labels:
+        app: envoy-infra
+    spec:
+      terminationGracePeriodSeconds: 10
+      # www-edge listens on 80 and 443. The image runs Envoy as uid 101, which
+      # can't bind below 1024 without this; it's a namespaced sysctl
+      # Kubernetes allows by default.
+      securityContext:
+        sysctls:
+        - name: net.ipv4.ip_unprivileged_port_start
+          value: "80"
+      containers:
+      - name: envoy
+        image: envoyproxy/envoy:v1.39.6
+        args:
+        - --config-path
+        - /etc/envoy/envoy.yaml
+        - --service-node
+        - $(POD_NAME)
+        - --log-level
+        - info
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        ports:
+        - name: http
+          containerPort: 80
+        - name: https
+          containerPort: 443
+        # node-admin's admin-tls listener, from Evtura.
+        - name: admin-tls
+          containerPort: 9443
+        - name: health
+          containerPort: 9902
+        # The health listener serves the admin API's /ready, which answers 200
+        # once Envoy has initialized: with its config from Evtura, or without
+        # it once the initial fetches time out (about 30s). So "ready" means
+        # "started", not "configured": demo/verify checks Evtura's view of each
+        # node (connected, snapshot applied) for that. Envoy opens its
+        # listeners only once initialized, so liveness waits that long too.
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: health
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: health
+          initialDelaySeconds: 45
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        volumeMounts:
+        - name: bootstrap
+          mountPath: /etc/envoy
+          readOnly: true
+        - name: demo-fleet-tls
+          mountPath: /etc/demo-fleet-tls
+          readOnly: true
+      volumes:
+      - name: bootstrap
+        configMap:
+          name: envoy-bootstrap
+      # The demo CA and the fleet's client certificate (ADS and the
+      # receiver). make config creates the Secret from build/certs/demo
+      # (scripts/generate-demo-certs.sh).
+      - name: demo-fleet-tls
+        secret:
+          secretName: demo-fleet-tls
+---
+# The fleet's data-plane listeners (www-edge's ports 80 and 443). NodePorts,
+# pinned to match the demo block in kind-config.yaml, which publishes them on
+# DEMO_ENVOY_HOST_PORT and DEMO_ENVOY_TLS_HOST_PORT. kube-proxy spreads
+# connections over both proxies.
+apiVersion: v1
+kind: Service
+metadata:
+  name: envoy-infra
+  labels:
+    app: envoy-infra
+spec:
+  type: NodePort
+  selector:
+    app: envoy-infra
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    nodePort: 30100
+  - name: https
+    port: 443
+    targetPort: https
+    nodePort: 30443
+---
+# The same listeners on a pinned ClusterIP, for the traffic generator: its
+# hostAliases point www.example.com and sales.example.com here, so it can send
+# the right SNI, and hostAliases take IPs only. The pinned addresses are in the
+# low band of kind's service range (10.96.0.0/16), which Kubernetes keeps for
+# addresses chosen like this.
+apiVersion: v1
+kind: Service
+metadata:
+  name: envoy-edge
+  labels:
+    app: envoy-infra
+spec:
+  clusterIP: 10.96.0.242
+  selector:
+    app: envoy-infra
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+  - name: https
+    port: 443
+    targetPort: https
+---
+# Each proxy's admin listener (admin-tls, mutual TLS, which Evtura publishes
+# in infra's config node-admin), on an address of its own: Evtura's admin
+# proxy needs an IP per node (the node's envoyAdminApiProxy.address in
+# overlays/demo/evtura/10-infra.json), and pod IPs change with every restart.
+# The listener's certificate (the Cert envoy-admin-tls) names both addresses
+# (scripts/generate-demo-certs.sh).
+apiVersion: v1
+kind: Service
+metadata:
+  name: envoy-infra-0-admin
+  labels:
+    app: envoy-infra
+spec:
+  clusterIP: 10.96.0.240
+  selector:
+    app: envoy-infra
+    statefulset.kubernetes.io/pod-name: envoy-infra-0
+  ports:
+  - name: admin-tls
+    port: 9443
+    targetPort: admin-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: envoy-infra-1-admin
+  labels:
+    app: envoy-infra
+spec:
+  clusterIP: 10.96.0.241
+  selector:
+    app: envoy-infra
+    statefulset.kubernetes.io/pod-name: envoy-infra-1
+  ports:
+  - name: admin-tls
+    port: 9443
+    targetPort: admin-tls

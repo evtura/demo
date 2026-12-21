@@ -1,0 +1,5 @@
+# Every text file is checked out with LF line endings, on Windows too. The
+# demo's tools container (container/) runs the
+# scripts and the Makefile from a checkout mounted from the host, and bash
+# can't run a script with CRLF endings ($'\r': command not found).
+* text=auto eol=lf

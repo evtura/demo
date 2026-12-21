@@ -1,0 +1,147 @@
+[
+  {
+    "comment": "The demo CA alone (no key): what every side of every connection to and from Evtura trusts (scripts/generate-demo-certs.sh). Infra's, and shared with every workspace, so each team's exporter can check its metric store's certificate. It's public: a CA certificate holds no secret.",
+    "ref": "cert:demo-ca",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:infra}}", "name": "demo-ca", "description": "The demo CA: trusted by both sides of every connection to and from Evtura.", "caCertChain": "{{file:build/certs/demo/demo-ca.crt}}"},
+    "admin": {"locked": false, "disabled": false, "sharing": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}", "{{ws:web}}", "{{ws:sales}}", "{{ws:support}}"]}}
+  },
+  {
+    "comment": "infra-xds's server certificate, for the name the proxies dial.",
+    "ref": "cert:infra-xds-tls",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-xds-tls", "description": "TLS for the infra-xds Envoy server.", "cert": "{{file:build/certs/demo/xds-server.crt}}", "key": "{{file:build/certs/demo/xds-server.key}}"}
+  },
+  {
+    "comment": "The Otel receiver's server certificate. Evtura requires TLS on a receiver whose pipeline runs evtura_attributes_v1.",
+    "ref": "cert:infra-otlp-tls",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-otlp-tls", "description": "TLS for the infra-otlp receiver.", "cert": "{{file:build/certs/demo/otlp-server.crt}}", "key": "{{file:build/certs/demo/otlp-server.key}}"}
+  },
+  {
+    "comment": "The proxies' admin listener's server certificate, for the two pinned addresses Evtura's admin proxy dials (10.96.0.240 and .241). Sent to the proxies by Evtura with node-admin, below.",
+    "ref": "cert:envoy-admin-tls",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:infra}}", "name": "envoy-admin-tls", "description": "TLS for the proxies' admin listener.", "cert": "{{file:build/certs/demo/envoy-admin.crt}}", "key": "{{file:build/certs/demo/envoy-admin.key}}"}
+  },
+  {
+    "comment": "Evtura's admin proxy's client certificate, used twice: the nodes' envoyAdminApiProxy presents it (cert and key), and node-admin's admin listener trusts what signed it (caCertChain, the demo CA) and lets in only its name, evtura-admin-proxy. Other certificates of the demo CA, like the fleet's, don't get in.",
+    "ref": "cert:admin-proxy-client",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:infra}}", "name": "admin-proxy-client", "description": "Evtura's client certificate for the proxies' admin listeners.", "cert": "{{file:build/certs/demo/admin-proxy.crt}}", "key": "{{file:build/certs/demo/admin-proxy.key}}", "caCertChain": "{{file:build/certs/demo/demo-ca.crt}}"}
+  },
+  {
+    "comment": "Infra's client certificate for writing to its own metric store, prometheus-infra: the store's sidecar lets in this certificate and no other. Each workspace has its own, so each team holds only its own key.",
+    "ref": "cert:infra-metrics-writer",
+    "path": "/secrets/certs",
+    "body": {"workspace": "{{ws:infra}}", "name": "metrics-writer", "description": "Infra's client certificate for writing to Prometheus.", "cert": "{{file:build/certs/demo/writer-infra.crt}}", "key": "{{file:build/certs/demo/writer-infra.key}}"}
+  },
+  {
+    "comment": "One Envoy node per proxy pod, matched by node id (the pod name). Created before the server, so a proxy never connects to an Evtura that doesn't know it. Shared with web, which publishes www-edge onto them. Sales and support never get node access: their configs reach the nodes through www-edge. Sharing doesn't give web's users access to the nodes themselves: that's RBAC (50-access.json). The admin proxy reaches the node's admin listener on the pod's pinned ClusterIP (envoy-infra-0-admin in overlays/demo/envoy-fleet/envoy-nodes.yaml), over mutual TLS: Evtura checks the listener's certificate against the demo CA, and presents admin-proxy-client.",
+    "ref": "node:envoy-infra-0",
+    "path": "/envoy/nodes",
+    "body": {"workspace": "{{ws:infra}}", "name": "envoy-infra-0", "nodeId": "envoy-infra-0"},
+    "admin": {"locked": false, "disabled": false, "sharing": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}", "{{ws:web}}"]},
+      "envoyAdminApiProxy": {"enabled": true, "address": "10.96.0.240", "port": 9443,
+        "tls": {"insecure": false, "certKey": "{{cert:admin-proxy-client}}", "rootCAs": ["{{cert:demo-ca}}"], "minVersion": "tls1.2"}}}
+  },
+  {
+    "ref": "node:envoy-infra-1",
+    "path": "/envoy/nodes",
+    "body": {"workspace": "{{ws:infra}}", "name": "envoy-infra-1", "nodeId": "envoy-infra-1"},
+    "admin": {"locked": false, "disabled": false, "sharing": {"type": "selectedWorkspaces", "selected": ["{{ws:infra}}", "{{ws:web}}"]},
+      "envoyAdminApiProxy": {"enabled": true, "address": "10.96.0.241", "port": 9443,
+        "tls": {"insecure": false, "certKey": "{{cert:admin-proxy-client}}", "rootCAs": ["{{cert:demo-ca}}"], "minVersion": "tls1.2"}}}
+  },
+  {
+    "comment": "The xDS endpoint the proxies connect to, over mutual TLS: its certificate is infra-xds-tls, and it requires a client certificate the demo CA signed (the fleet's). A proxy must also present the access key demo-fleet-key (node.metadata.guppy.accessKeys in the fleet's bootstrap). It's in git, so it shows the mechanism rather than protecting anything.",
+    "ref": "server:infra-xds",
+    "path": "/envoy/servers",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-xds", "address": "0.0.0.0", "port": 18000,
+      "tls": {"insecure": false, "certKey": "{{cert:infra-xds-tls}}", "clientAuthType": "verifyClientCert", "clientCAs": ["{{cert:demo-ca}}"], "minVersion": "tls1.2"},
+      "accessKeys": ["demo-fleet-key"]}
+  },
+  {
+    "comment": "Each proxy's admin listener, published by infra to its own nodes and kept private: nobody can attach to it. The bootstrap keeps the admin API on 127.0.0.1; this listener puts mutual TLS in front of it on 9443, where Evtura's admin proxy reaches it (each node's envoyAdminApiProxy, above, on the pod's pinned ClusterIP). The listener presents envoy-admin-tls and requires a client certificate that the demo CA signed (from admin-proxy-client's caCertChain) and that names evtura-admin-proxy (default_validation_context): the two parts of the check merge in combined_validation_context. So only Evtura's admin proxy gets in, and through it only the infra team (50-access.json).",
+    "ref": "cfg:node-admin",
+    "path": "/envoy/configs",
+    "body": {"workspace": "{{ws:infra}}", "kind": "direct", "name": "node-admin",
+      "description": "The proxies' admin API, for Evtura's admin proxy only.",
+      "publishTarget": {"targetType": "nodes", "nodes": ["{{node:envoy-infra-0}}", "{{node:envoy-infra-1}}"]},
+      "resources": [
+        {"type": "envoy.config.listener.v3.Listener", "data": {
+          "name": "admin-tls",
+          "address": {"socket_address": {"address": "0.0.0.0", "port_value": 9443}},
+          "filter_chains": [{
+            "transport_socket": {"name": "envoy.transport_sockets.tls", "typed_config": {
+              "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+              "require_client_certificate": true,
+              "common_tls_context": {
+                "tls_params": {"tls_minimum_protocol_version": "TLSv1_2"},
+                "tls_certificate_sds_secret_configs": [{"name": "envoy-admin-tls", "sds_config": {"ads": {}, "resource_api_version": "V3"}}],
+                "combined_validation_context": {
+                  "default_validation_context": {
+                    "match_typed_subject_alt_names": [{"san_type": "DNS", "matcher": {"exact": "evtura-admin-proxy"}}]},
+                  "validation_context_sds_secret_config": {"name": "admin-proxy-client", "sds_config": {"ads": {}, "resource_api_version": "V3"}}}}}},
+            "filters": [{"name": "envoy.filters.network.http_connection_manager", "typed_config": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+              "stat_prefix": "admin_tls",
+              "route_config": {"name": "admin-tls", "virtual_hosts": [{"name": "admin", "domains": ["*"],
+                "routes": [{"match": {"prefix": "/"}, "route": {"cluster": "node-admin-api", "timeout": "10s"}}]}]},
+              "http_filters": [{"name": "envoy.filters.http.router", "typed_config": {"@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router"}}]}}]}]}},
+        {"type": "envoy.config.cluster.v3.Cluster", "data": {
+          "name": "node-admin-api", "type": "STATIC", "connect_timeout": "1s",
+          "load_assignment": {"cluster_name": "node-admin-api", "endpoints": [{"lb_endpoints": [{"endpoint": {"address": {"socket_address": {"address": "127.0.0.1", "port_value": 9901}}}}]}]}}},
+        {"type": "evtura.v1.Secret.Cert", "data": {"uuid": "{{cert:envoy-admin-tls}}", "name": "envoy-admin-tls", "usage": "tlsCertificate"}},
+        {"type": "evtura.v1.Secret.Cert", "data": {"uuid": "{{cert:admin-proxy-client}}", "name": "admin-proxy-client", "usage": "validationContext"}}
+      ]}
+  },
+  {
+    "comment": "Where every proxy sends all its stats (OTLP over gRPC, port 4317), over mutual TLS: evtura_client_ca requires a client certificate the demo CA signed (the fleet's).",
+    "ref": "otel:infra-otlp",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-otlp",
+      "component": {"componentType": "receiver", "identifier": "otlp",
+        "data": {"protocols": {"grpc": {"endpoint": "0.0.0.0:4317", "tls": {"evtura_cert": "{{cert:infra-otlp-tls}}", "evtura_client_ca": "{{cert:demo-ca}}"}}}}}}
+  },
+  {
+    "comment": "Evtura's attribution: works out which node sent each export, and which config (so which workspace) each data point belongs to, and restores the names the configs used.",
+    "ref": "otel:infra-attribution",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-attribution",
+      "component": {"componentType": "processor", "identifier": "evtura_attributes_v1", "data": {}}}
+  },
+  {
+    "ref": "otel:infra-batch",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-batch",
+      "component": {"componentType": "processor", "identifier": "batch", "data": {"timeout": "5s", "send_batch_size": 2000}}}
+  },
+  {
+    "comment": "Evtura's workspace connector: every pipeline that receives from it gets only its own workspace's data points. Shared with all workspaces, with no node-level data granted: the proxies carry other teams' attachments, so no team gets the proxies' own data.",
+    "ref": "otel:workspace-connector",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:infra}}", "name": "workspace-connector",
+      "component": {"componentType": "connector", "identifier": "evtura_workspace_v1", "data": {}}},
+    "admin": {"locked": false, "disabled": false, "sharing": {"type": "allWorkspaces"}, "nodeScopes": {}, "defaultNodeScopes": []}
+  },
+  {
+    "comment": "Infra's own copy of everything, with every attribute, into infra's own metric store, prometheus-infra. Written over mutual TLS to the store's sidecar: Evtura checks its certificate against the demo CA and presents infra's metrics-writer certificate, the only one that sidecar lets in. No external_labels: the store is the workspace.",
+    "ref": "otel:infra-prom",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-prom",
+      "component": {"componentType": "exporter", "identifier": "prometheusremotewrite",
+        "data": {"endpoint": "https://prometheus-infra.evtura-observability.svc:9443/api/v1/write",
+          "tls": {"evtura_cert": "{{cert:infra-metrics-writer}}", "evtura_ca": "{{cert:demo-ca}}"},
+          "resource_to_telemetry_conversion": {"enabled": true}, "add_metric_suffixes": true}}}
+  },
+  {
+    "ref": "otel:infra-metrics",
+    "path": "/otel/configs",
+    "body": {"workspace": "{{ws:infra}}", "name": "infra-metrics",
+      "component": {"componentType": "servicePipeline", "identifier": "metrics",
+        "receivers": ["{{otel:infra-otlp}}"],
+        "processors": ["{{otel:infra-attribution}}", "{{otel:infra-batch}}"],
+        "exporters": ["{{otel:workspace-connector}}", "{{otel:infra-prom}}"]}}
+  }
+]

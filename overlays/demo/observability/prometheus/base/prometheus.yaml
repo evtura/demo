@@ -1,0 +1,169 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# One workspace's metric store: Prometheus and its TLS sidecar, in one pod.
+# Each store's overlay (../infra, ../web, ../sales, ../support) names it
+# (prometheus-<store>), labels it (store: <store>), and gives it its own
+# sidecar config, TLS Secret and sizes.
+#
+# Prometheus listens on 127.0.0.1 only, so the sidecar is the only way in:
+#   :9443  writes, mutual TLS; only this workspace's writer certificate, and
+#          only POST /api/v1/write;
+#   :9090  reads, plain HTTP; write and admin paths are refused.
+#
+# History is on a volume. Prometheus prunes it itself, while it runs: 7 days
+# (--storage.tsdb.retention.time), or less if the store reaches its size cap
+# (--storage.tsdb.retention.size), whichever comes first. On kind the volume's
+# size isn't enforced (local-path storage is a plain directory), so the size
+# cap is what keeps the stores from filling the node's disk: 5GB in all.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-data
+  labels:
+    app: prometheus
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  labels:
+    app: prometheus
+spec:
+  replicas: 1
+  # The volume is ReadWriteOnce: a rolling update would start the new pod
+  # while the old one still holds it, and hang.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+      containers:
+      - name: prometheus
+        image: prom/prometheus:v3.16.0
+        # ../infra patches args[3], the size cap.
+        args:
+        - --config.file=/etc/prometheus/prometheus.yml
+        - --storage.tsdb.path=/prometheus
+        - --storage.tsdb.retention.time=7d
+        - --storage.tsdb.retention.size=1GB
+        # Inside the pod only: everything else comes in through the sidecar.
+        - --web.listen-address=127.0.0.1:9091
+        # This workspace's exporter pushes here, through the sidecar's write
+        # listener; nothing is scraped.
+        - --web.enable-remote-write-receiver
+        # The kubelet can't reach 127.0.0.1, so liveness is checked from
+        # inside the container (the image's busybox wget). Readiness is the
+        # sidecar's, through to Prometheus.
+        livenessProbe:
+          exec:
+            command: ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9091/-/healthy"]
+          initialDelaySeconds: 30
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/prometheus
+          readOnly: true
+        - name: data
+          mountPath: /prometheus
+      # The sidecar (sidecar.yaml in each store's overlay). Envoy runs
+      # directly, not through the image's entrypoint, as the pod's user
+      # (65534); fsGroup makes the Secret's files readable to it.
+      - name: sidecar
+        image: envoyproxy/envoy:v1.39.6
+        command: ["envoy"]
+        args:
+        - --config-path
+        - /etc/sidecar/envoy.yaml
+        - --log-level
+        - warn
+        ports:
+        - name: http
+          containerPort: 9090
+        - name: remote-write
+          containerPort: 9443
+        # Through the sidecar to Prometheus: ready when both are.
+        readinessProbe:
+          httpGet:
+            path: /-/ready
+            port: http
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 128Mi
+        volumeMounts:
+        - name: sidecar
+          mountPath: /etc/sidecar
+          readOnly: true
+        - name: tls
+          mountPath: /etc/prometheus-tls
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: prometheus-config
+      - name: data
+        persistentVolumeClaim:
+          claimName: prometheus-data
+      - name: sidecar
+        configMap:
+          name: prometheus-sidecar
+      # The store's server certificate and the demo CA, from build/certs/demo
+      # (scripts/generate-demo-certs.sh). Each store's overlay names its
+      # Secret, prometheus-<store>-tls, which make config creates.
+      - name: tls
+        secret:
+          secretName: prometheus-tls
+          defaultMode: 0440
+---
+# Inside the cluster only. Grafana reads on 9090; the workspace's exporter
+# writes on 9443, to https://prometheus-<store>.evtura-observability.svc:9443/api/v1/write,
+# the name the store's certificate is for.
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  labels:
+    app: prometheus
+spec:
+  selector:
+    app: prometheus
+  ports:
+  - name: http
+    port: 9090
+    targetPort: http
+  - name: remote-write
+    port: 9443
+    targetPort: remote-write

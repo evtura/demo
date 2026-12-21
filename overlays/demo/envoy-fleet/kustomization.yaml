@@ -1,0 +1,31 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The demo's data plane: the Envoy fleet Evtura manages, the backends it
+# routes to, and the traffic generator. Nothing here holds data, so the
+# namespace can be deleted and rebuilt at any time (make demo/fleet/rebuild).
+# The Makefile reads the namespace from the line below (FLEET_NAMESPACE) -
+# keep it the only place it's set.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: evtura-envoy-fleet
+
+resources:
+- namespace.yaml
+- envoy-nodes.yaml
+- backends.yaml
+- traffic-gen.yaml
+
+# make config's generated part: the Secrets demo-ca (the demo CA, which the
+# traffic generator trusts) and demo-fleet-tls (the proxies' TLS material).
+components:
+- ../../../build/demo/fleet
+
+configMapGenerator:
+- name: envoy-bootstrap
+  files:
+  - envoy.yaml=envoy-bootstrap.yaml
+- name: traffic-shapes
+  files:
+  - traffic/shapes.js

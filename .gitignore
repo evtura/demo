@@ -1,0 +1,24 @@
+# Generated TLS material, secrets and config - never commit real key
+# material or credentials. `make certs` / `make config` (or `make deploy`)
+# regenerate all of this locally.
+/build/
+
+# Local settings and secrets read by the Makefile: evtura.env, any other file
+# used with ENV_FILE. See evtura.env.example.
+/*.env
+!/*.env.example
+
+# Admin keys written by `make deploy` / `make activate`: keys/bootstrap.key,
+# keys/admin.key and keys/admin.key.uuid.
+/keys/
+
+# Stray key files at the repo root.
+/*.key
+/*.key.*
+
+# What the demo's tools container (container/) keeps in the checkout
+# mounted at /demo: its kubeconfig, Docker logins, and the host-side kubeconfig it writes for you.
+/.kube/
+/.docker/
+/.config/
+/kubeconfig.host.yaml

@@ -1,0 +1,19 @@
+# Copyright © 2026 Evtura LLC.
+# SPDX-License-Identifier: Apache-2.0
+
+# The demo: Evtura on kind (../kind) plus the demo's own namespaces. The
+# default OVERLAY_DIR, so make kind/create publishes the demo's ports and make
+# deploy sets it up (OVERLAY_DIR=overlays/kind for Evtura alone). See
+# https://evtura.ai/docs/getting-started/demo
+#
+# No `namespace:` here. It would move every resource, Evtura included, into
+# one namespace. Each part sets its own instead: base sets evtura, and each
+# subdirectory below sets its namespace in its own kustomization.yaml, which
+# the Makefile also reads it from.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../kind
+- observability
+- envoy-fleet

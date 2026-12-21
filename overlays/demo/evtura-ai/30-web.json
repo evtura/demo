@@ -1,0 +1,23 @@
+[
+  {
+    "comment": "IT Web's policy for what it exposes, in web's own workspace. It runs on web's own Envoy config changes (create, update), and on every config another team attaches to www-edge (the attach_* operations, which run in the parent's workspace and give the run the attaching config plus the merged result, every virtual host and route tagged with its owner). Only www.example.com, example.com and sales.example.com may be exposed; Support may attach only /support/... and Sales only /sales/... to www.example.com's virtual host; Sales' own virtual host is fine for an allowed domain. Claude Sonnet 5.5: this is judgement over a whole route configuration.",
+    "confirm": {"title": "Step 5 of 5: IT Web's workflow for what it exposes", "what": "From now on, every change to web's Envoy configs, and every config another team attaches to them, is held until Claude Sonnet 5.5 checks it: only www.example.com, example.com and sales.example.com are exposed, Support attaches only /support/... and Sales only /sales/... to www.example.com.", "cost": "Billed to your Claude account: one Claude Sonnet 5.5 request for every such change, with the merged route configuration and the skill it uses. Setting a fault with make demo/fault changes an attached config, so that's checked too.", "undo": "make demo/ai/remove"},
+    "ref": "wf:web-exposure-policy",
+    "path": "/workspaces/validation/workflow/definitions",
+    "body": {"name": "web-exposure-policy", "description": "Only IT Web's domains are exposed, and teams attach only their own paths.",
+      "workspace": "{{ws:web}}",
+      "provider": "{{ai:claude-demo}}", "model": "claude-sonnet-5-5",
+      "resourceTypes": ["envoy/config"],
+      "operations": ["create_queued", "update_queued", "attach_create_queued", "attach_update_queued", "attach_admin_update_queued"],
+      "stages": [
+        {"type": "start", "next": "review"},
+        {"id": "review", "type": "prompt", "effort": 3,
+          "inlineRequestBody": {"enabled": true},
+          "evturaSkills": ["evtura-envoy-config"],
+          "evturaTools": [{"name": "GetQueuedResource", "allowedResources": ["envoy/config"]}],
+          "prompt": "You enforce IT Web's policy for its shared listener. The change under validation is in the request body above: an Envoy config of IT Web (workspace {{ws:web}}), or a config another team attaches to IT Web's www-edge. For an attachment, queuedResourceContext holds the parent and merged, the parent's route configurations and listeners with the change applied, each virtual host and route tagged with its owner config; for IT Web's own update of a config others attach to, it holds attached and merged. Use GetQueuedResource if you need more. The teams are Sales (workspace {{ws:sales}}) and Support (workspace {{ws:support}}).\n\nRules:\n1. Domains. Every domain of every virtual host, in the proposed config and in merged, must be exactly one of: www.example.com, example.com, sales.example.com. Any other domain is a violation.\n2. Support (configs whose workspace is {{ws:support}}) may attach to the virtual host rc-www/www-vh only routes whose match is under /support: a prefix starting /support/, a path_separated_prefix of /support, or a path starting /support/. Support may not add virtual hosts.\n3. Sales (configs whose workspace is {{ws:sales}}) may attach to rc-www/www-vh only routes under /sales, matched the same way. Sales may have virtual hosts of its own, with any routes, only for allowed domains (rule 1).\n4. IT Web's own configs follow rule 1.\n\nCheck only the configs this change adds or changes, against these rules, using merged to see the result. Approve if nothing breaks a rule. Otherwise reject, and name each route or domain that breaks a rule, its owner config, and the rule. Answer with only this JSON and nothing else: {\"status\": \"approved\" or \"rejected\", \"detail\": \"<what you found>\"}",
+          "next": "end"},
+        {"type": "end"}
+      ]}
+  }
+]
